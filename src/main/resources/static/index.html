@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HUA Covid-19 Tracker</title>
+    <script crossorigin src="https://unpkg.com/react@19.2.7/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@19.2.7/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        :root { font-family: Inter, system-ui, sans-serif; background: #f3f6fb; color: #172033; }
+        body { margin: 0; }
+        header { background: linear-gradient(135deg, #111827, #2563eb); color: white; padding: 32px min(8vw, 72px); }
+        main { padding: 28px min(8vw, 72px) 60px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+        .card { background: white; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 12px 30px rgba(15, 23, 42, .08); padding: 22px; }
+        .login { min-height: 100vh; display: grid; place-items: center; }
+        .stat { font-size: 2.6rem; font-weight: 800; color: #2563eb; }
+        label { display: block; font-weight: 700; margin-top: 12px; }
+        input, select, button { box-sizing: border-box; width: 100%; border-radius: 12px; border: 1px solid #cbd5e1; padding: 11px 12px; font: inherit; }
+        button { margin-top: 16px; border: 0; background: #2563eb; color: white; font-weight: 800; cursor: pointer; }
+        table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+        th, td { text-align: left; border-bottom: 1px solid #e5e7eb; padding: 10px 6px; }
+        .message { margin-top: 12px; color: #047857; font-weight: 700; }
+    </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+    const {useMemo, useEffect, useState} = React;
+    const empty = {users: [], todayLectures: [], lectures: [], positions: [], covidCases: []};
+
+    function App() {
+        const [credentials, setCredentials] = useState(() => JSON.parse(localStorage.getItem('huaAuth') || 'null'));
+        const [me, setMe] = useState(null);
+        const [data, setData] = useState(empty);
+        const [message, setMessage] = useState('');
+        const authHeader = useMemo(() => credentials ? {Authorization: `Basic ${btoa(`${credentials.username}:${credentials.password}`)}`} : {}, [credentials]);
+        const load = () => fetch('/api/dashboard', {headers: authHeader}).then(okJson).then(setData);
+
+        useEffect(() => {
+            if (!credentials) return;
+            fetch('/api/me', {headers: authHeader}).then(okJson).then(user => {
+                setMe(user);
+                return load();
+            }).catch(() => {
+                localStorage.removeItem('huaAuth');
+                setCredentials(null);
+                setMe(null);
+                setMessage('Login failed. Try admin/admin or it2024001/student.');
+            });
+        }, [credentials, authHeader]);
+
+        const submit = handler => event => {
+            event.preventDefault();
+            const values = Object.fromEntries(new FormData(event.currentTarget));
+            handler(values);
+            event.currentTarget.reset();
+        };
+        const login = values => {
+            localStorage.setItem('huaAuth', JSON.stringify(values));
+            setMessage('');
+            setCredentials(values);
+        };
+        const logout = () => {
+            localStorage.removeItem('huaAuth');
+            setCredentials(null);
+            setMe(null);
+            setData(empty);
+        };
+        const post = (url, payload) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', ...authHeader}, body: JSON.stringify(payload)})
+            .then(response => { if (!response.ok) throw new Error('Request failed'); setMessage('Saved successfully.'); return load(); })
+            .catch(() => setMessage('Could not save. Please check the form values and login status.'));
+
+        if (!credentials || !me) return <main className="login"><section className="card"><h1>HUA Covid-19 Tracker</h1><p>Sign in with admin/admin or it2024001/student.</p><form onSubmit={submit(login)}><label>Username</label><input name="username" defaultValue="admin" required/><label>Password</label><input name="password" type="password" defaultValue="admin" required/><button>Sign in</button></form>{message && <p className="message">{message}</p>}</section></main>;
+
+        return <><header><h1>HUA Covid-19 Tracker</h1><p>Signed in as <strong>{me.displayName}</strong> ({me.role})</p><button style={{width: 'auto'}} onClick={logout}>Log out</button></header><main>{message && <p className="message">{message}</p>}<section className="grid"><Stat label="Users" value={data.users.length}/><Stat label="Today's lectures" value={data.todayLectures.length}/><Stat label="Seat positions" value={data.positions.length}/><Stat label="COVID cases" value={data.covidCases.length}/></section><section className="grid" style={{marginTop: 20}}><Form title="Add user" onSubmit={submit(values => post('/api/users', values))}><label>Username</label><input name="username" required/><label>Display name</label><input name="displayName" required/><label>Password</label><input name="password" type="password" required/><label>Role</label><select name="role"><option>USER</option><option>ADMIN</option></select><button>Create user</button></Form><Form title="Add lecture" onSubmit={submit(values => post('/api/lectures', values))}><label>Lesson</label><input name="lesson" required/><label>Professor</label><input name="professor" required/><label>Type</label><input name="lessonType" defaultValue="Required" required/><label>Date</label><input name="date" type="date" required/><label>Starts</label><input name="startingHour" type="time" required/><label>Ends</label><input name="endingHour" type="time" required/><label>Room</label><input name="amphitheater" required/><button>Add lecture</button></Form><Form title="Declare COVID case" onSubmit={submit(values => post('/api/covid-cases', values))}><label>Username</label><input name="username" defaultValue={me.username} required/><label>Diagnosis date</label><input name="diagnosisDate" type="date" required/><button>Submit case</button></Form><Form title="Reserve seat" onSubmit={submit(values => post(`/api/lectures/${values.lectureId}/positions`, values))}><label>Lecture</label><select name="lectureId">{data.lectures.map(lecture => <option key={lecture.id} value={lecture.id}>{lecture.lesson} #{lecture.id}</option>)}</select><label>Username</label><input name="username" defaultValue={me.username} required/><label>Seat number</label><input name="positionNumber" required/><button>Reserve seat</button></Form></section><section className="grid" style={{marginTop: 20}}><Table title="Lectures" rows={data.lectures} columns={['id','lesson','professor','date','amphitheater']}/><Table title="Positions" rows={data.positions} columns={['id','username','lectureId','positionNumber']}/><Table title="COVID cases" rows={data.covidCases} columns={['id','username','diagnosisDate']}/></section></main></>;
+    }
+    const okJson = response => { if (!response.ok) throw new Error('Request failed'); return response.json(); };
+    const Stat = ({label, value}) => <div className="card"><div className="stat">{value}</div><strong>{label}</strong></div>;
+    const Form = ({title, onSubmit, children}) => <div className="card"><h2>{title}</h2><form onSubmit={onSubmit}>{children}</form></div>;
+    const Table = ({title, rows, columns}) => <div className="card"><h2>{title}</h2><table><thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id || row.username}>{columns.map(column => <td key={column}>{row[column]}</td>)}</tr>)}</tbody></table></div>;
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
